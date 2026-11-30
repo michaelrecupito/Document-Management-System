@@ -937,12 +937,12 @@ RLS: `ai_interactions` → users `SELECT` own history; Admins `SELECT` all; no w
 - **Sign-in:** password + MFA for everyone.
 - **Policy targeting:** by group (covered by the groups design).
 - **Embeddings:** Voyage AI.
+- **Scoped Managers and content:** any Manager, Global or Group-scoped, can add and remove any document. Scope limits only whose compliance records they see.
 
 ### Still open
-1. **Scoped Managers and content:** Can a Group-scoped Manager add/remove *any* document, or only documents targeted to their groups? (Plan assumes any document; scope limits only whose compliance they see.)
-2. **Employee identifiers:** Store an employee number / guard license number? Any HRIS or payroll system to sync with?
-3. **Company email:** Does every officer have an email address they can receive the invite and reset links at?
-4. **File sizes / Supabase plan:** Which Supabase plan? Largest expected training video?
-5. **Legacy data:** Import existing PowerDMS / Policy Tracker signature history?
-6. **Scanned PDFs:** Are any current policies scanned images (needing OCR)?
-7. **Retention:** Any state licensing, contract, or insurance rules for how long signatures and training records must be kept?
+1. **Employee identifiers:** Store an employee number / guard license number? Any HRIS or payroll system to sync with?
+2. **Company email:** Does every officer have an email address they can receive the invite and reset links at?
+3. **File sizes / Supabase plan:** Which Supabase plan? Largest expected training video?
+4. **Legacy data:** Import existing PowerDMS / Policy Tracker signature history?
+5. **Scanned PDFs:** Are any current policies scanned images (needing OCR)?
+6. **Retention:** Any state licensing, contract, or insurance rules for how long signatures and training records must be kept?
