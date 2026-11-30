@@ -5,7 +5,7 @@ Employees only. No public access, no public signup.
 
 **Stack:** Next.js (App Router, TypeScript) · Tailwind CSS · Supabase (Postgres, pgvector, Auth, private Storage, RLS) · Anthropic Claude API (server-side only) · Resend · Vercel.
 
-> **Status:** Planning. Open questions are collected in [§ Open Questions](#open-questions). Items marked **[TBD]** depend on those answers and will be finalized before Phase 1 begins.
+> **Status:** Phase 1 built (see Phase 1 implementation notes). Planning for later phases. Open questions are collected in [§ Open Questions](#open-questions). Items marked **[TBD]** depend on those answers and will be finalized before Phase 1 begins.
 
 ---
 
@@ -149,6 +149,15 @@ supabase/
 - A Manager cannot invite, deactivate, or change any user; Support cannot write anything (pgTAP + route tests).
 - Access level, scope, group, MFA-reset and deactivation changes appear in `audit_events`.
 - `npm run build` passes.
+
+### Implementation notes (Phase 1, as built)
+- `is_active()` also requires the JWT's `session_id` to exist in `auth.sessions`, so ending a session (deactivation, MFA reset) cuts access on the next request instead of when the access token expires.
+- `invitations.invited_by` is nullable only for the first Admin, created by the service-role-only `bootstrap_admin_invitation()` (`npm run bootstrap-admin`). Invitations also track `send_count`, `last_sent_at`, `revoked_by`, `employee_number`, `job_title`.
+- `handle_new_auth_user()` rejects any `auth.users` insert without an open, unexpired invitation, so sign-up is blocked in the database as well as in Auth settings.
+- Multi-row Admin changes go through `security invoker` RPCs (`admin_set_access`, `admin_set_memberships`, `admin_set_group_members`, `admin_deactivate_user`, `admin_reactivate_user`, `admin_revoke_invitation`, `admin_extend_invitation`) so RLS still decides and timestamps come from the database clock.
+- Audit rows for access, scope, groups, memberships, invitations and status are written by triggers; MFA reset and Auth bans are written by the server with IP and user agent.
+- Guard rails: an Admin cannot change their own level, scope or status, and the last active Admin cannot be demoted or deactivated.
+- Next.js Cache Components are off: every page reads the session and must reflect deactivation immediately.
 
 ---
 
