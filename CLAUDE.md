@@ -7,26 +7,35 @@ Employees only. The full plan and schema live in `plan.md`; read it before start
 
 - Next.js (App Router) with TypeScript in strict mode
 - Tailwind CSS
-- Supabase: Postgres, pgvector, Auth (public signups disabled, invite only), private Storage buckets, Row-Level Security
+- Supabase: Postgres, pgvector, Auth (public signups disabled, invite only, password + mandatory TOTP MFA), private Storage buckets, Row-Level Security
 - Anthropic Claude API via `@anthropic-ai/sdk`, server-side only
+- Voyage AI for embeddings, server-side only
 - Resend for email
 - Deployed on Vercel
 
 Do not add frameworks, ORMs, or auth libraries outside this stack without asking first.
 
+## Access model
+
+- Access levels: `admin` (everything, only level that manages users/groups), `manager` (manages content, cannot touch users), `support` (read-only reports), `user` (every employee).
+- Every person has one account and their own assignments; higher levels add permissions on top.
+- Managers and Support are `global` or scoped to specific groups. Oversight checks go through `public.can_oversee(target)`.
+- Groups are admin-configurable; content is visible to everyone unless restricted to groups.
+
 ## Security rules (non-negotiable)
 
 ### Row-Level Security
 - Every table in `public` has `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` in the same migration that creates it.
-- Deny by default. Add explicit policies per role (`admin`, `supervisor`, `staff`). Never write `using (true)` for `authenticated` or `anon`.
-- Every policy for signed-in users must also require `public.is_active()` so deactivated employees lose access immediately, even with a valid JWT.
+- Deny by default. Add explicit policies per access level (`admin`, `manager`, `support`, `user`). Never write `using (true)` for `authenticated` or `anon`.
+- Every policy for signed-in users must also require `public.is_active()` so deactivated employees and sessions without completed MFA (`aal2`) get nothing, even with a valid JWT.
 - Use `(select auth.uid())` inside policies, not bare `auth.uid()`.
 - Helper functions used by policies are `security definer`, `stable`, and `set search_path = ''`.
 - Views use `with (security_invoker = true)`.
-- Every new table or policy ships with pgTAP tests in `supabase/tests/` covering admin, supervisor, staff, and a deactivated user.
+- Every new table or policy ships with pgTAP tests in `supabase/tests/` covering admin, manager (global and group-scoped), support, user, a deactivated user, and an `aal1` session.
 - Schema changes go through numbered files in `supabase/migrations/`. Never edit the production schema by hand.
 
 ### Append-only and no deletion
+- "Remove" a document means archive. The only hard delete allowed is a never-published draft.
 - Never hard-delete employees, policies, versions, acknowledgments, quiz attempts, audit events, or AI logs. Deactivate or archive instead.
 - Log tables (`policy_acknowledgments`, `audit_events`, `media_watch_events`, `quiz_attempt_answers`, `ai_interactions`) block UPDATE/DELETE with a trigger and revoked privileges.
 - Timestamps are `timestamptz` defaulting to `now()` in the database. Never trust a client-supplied timestamp or IP address.
@@ -34,7 +43,7 @@ Do not add frameworks, ORMs, or auth libraries outside this stack without asking
 ### Service role
 - The Supabase service-role client lives only in `lib/supabase/admin.ts`, which imports `server-only`.
 - Use it only where the plan calls for it (invites, deactivation, ack/attempt inserts, ingestion, cron). Everything else uses the user-scoped client so RLS applies.
-- Server actions and route handlers still check `requireUser()` / `requireRole()` even though RLS also enforces access.
+- Server actions and route handlers still check `requireUser()` / `requireAccess()` even though RLS also enforces access.
 
 ### Storage
 - All buckets are private. Files are served only through short-lived signed URLs issued by the server after an access check.
@@ -42,7 +51,7 @@ Do not add frameworks, ORMs, or auth libraries outside this stack without asking
 
 ### Quiz grading
 - Grading happens only on the server (`lib/quiz/grade.ts`, imports `server-only`).
-- Answer keys live in `quiz_answer_keys` (Admin-only RLS) and are never sent to the browser, never included in client components, and never returned by an API to non-admins.
+- Answer keys live in `quiz_answer_keys` (Admin/Manager-only RLS) and are never sent to the browser, never included in client components, and never returned by an API to non-admins.
 - The client submits selected option IDs only. Ignore any score or correctness value from the client.
 - Every attempt, pass or fail, is stored.
 

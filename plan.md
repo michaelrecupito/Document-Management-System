@@ -13,7 +13,7 @@ Employees only. No public access, no public signup.
 
 1. [Guiding Principles](#guiding-principles)
 2. [Architecture Overview](#architecture-overview)
-3. [Phase 1 — Invite-only Auth, Deactivation, RBAC](#phase-1--invite-only-auth-deactivation-rbac)
+3. [Phase 1 — Invite-only Auth, Deactivation, Access Levels & Groups](#phase-1--invite-only-auth-deactivation-access-levels--groups)
 4. [Phase 2 — Policy & Media Vault](#phase-2--policy--media-vault)
 5. [Phase 3 — Read-and-Sign Acknowledgments](#phase-3--read-and-sign-acknowledgments)
 6. [Phase 4 — Training & Testing Module](#phase-4--training--testing-module)
@@ -54,7 +54,7 @@ Supabase
    ├─ Postgres + RLS + pgvector + full-text search
    ├─ Auth (signups disabled, invite only)
    └─ Storage (private buckets: policy-documents, training-media)
-External: Anthropic API (Q&A) · Embeddings provider [TBD] · Resend (email)
+External: Anthropic API (Q&A) · Voyage AI (embeddings) · Resend (email)
 ```
 
 **Repository layout (proposed)**
@@ -63,12 +63,13 @@ External: Anthropic API (Q&A) · Embeddings provider [TBD] · Resend (email)
 app/
   (auth)/login, (auth)/accept-invite, (auth)/reset-password
   (portal)/dashboard, policies, training, search, assistant
-  (admin)/admin/users, admin/policies, admin/media, admin/quizzes, admin/compliance, admin/ai-logs
+  (manage)/manage/users, groups, policies, media, quizzes, assignments, compliance, reports, ai-logs
+                              (each page gated by access level)
   api/…                       route handlers
 lib/
   supabase/server.ts          user-scoped client (cookies)
   supabase/admin.ts           service-role client — imports "server-only"
-  auth/guards.ts              requireUser(), requireRole()
+  auth/guards.ts              requireUser(), requireAccess()
   storage/signed-urls.ts
   quiz/grade.ts               server-only grading
   rag/ingest.ts, rag/search.ts, rag/answer.ts
@@ -80,46 +81,73 @@ supabase/
 
 ---
 
-## Phase 1 — Invite-only Auth, Deactivation, RBAC
+## Phase 1 — Invite-only Auth, Deactivation, Access Levels & Groups
 
-**Goal:** Only invited SDC employees can sign in. Admins can deactivate an employee instantly without losing any of their history. Three roles: **Admin**, **Supervisor**, **Staff**.
+**Goal:** Only invited SDC employees can sign in, using a password plus MFA. Admins can deactivate an employee instantly without losing any of their history. Every person has one employee account; higher access levels are layered on top of it.
+
+### Decisions (confirmed with Michael, 2026-11-30)
+- **Headcount:** 75–80 employees today, not expected to exceed 100. Sized for ~100 active users; no special scaling work.
+- **Groups:** Admins create and manage groups (e.g. a site, shift, team or department) and assign employees to one or more groups. Groups drive content targeting, assignments, and report scope.
+- **Access levels:** four tiers, below. Every person, including Admins, has an ordinary employee experience ("My Documents", "My Training") with their own assignments and signatures; the higher tier only adds screens and permissions.
+- **Scoped oversight:** each Manager or Support person is configured as either **Global** (sees everyone) or **Group-scoped** (sees only members of the groups an Admin selects for them).
+- **Sign-in:** email + password with **MFA (authenticator app, TOTP) required for everyone**.
+
+### Access levels
+| Level | Who | Summary |
+|---|---|---|
+| **Admin** | System owners | Master key: everything, including adding, deactivating and changing users, access levels, groups and scopes. |
+| **Manager** | Directors and Managers | See everything in their scope; add, publish, and remove documents, media and quizzes; manage assignments. **Cannot** add, deactivate, or change users. |
+| **Support** | Secretary, admin assistant | Read-only: view documents and compliance data in their scope, run reports and CSV exports. **Cannot** change anything. |
+| **User** | Every employee | View and sign their own assigned documents, watch media, take quizzes, search, use the AI assistant. |
 
 ### Deliverables
-- Next.js + Tailwind + TypeScript scaffold, `@supabase/ssr` session handling in middleware (`proxy.ts` on Next 16+), route groups for portal and admin.
+- Next.js + Tailwind + TypeScript scaffold, `@supabase/ssr` session handling in middleware (`proxy.ts` on Next 16+), route groups for portal (everyone) and management (Admin / Manager / Support).
 - Supabase project configuration:
-  - **Auth → "Allow new users to sign up" OFF.** Users exist only via `auth.admin.inviteUserByEmail()` called from a server action.
-  - Email templates (invite, password reset) branded for SDC.
-  - Password policy (min length, leaked-password protection). MFA (TOTP) required for Admins **[TBD]**.
-- Tables: `departments`, `sites`, `profiles`, `invitations`, `audit_events` (see schema).
-- Trigger `handle_new_auth_user()` links a new `auth.users` row to the pending invitation and creates the `profiles` row with the invited role, department, site, and supervisor.
-- Admin UI: invite employee, resend/revoke invite, change role, change department/site/supervisor, **deactivate / reactivate**.
-- Guards: `requireUser()` and `requireRole('admin' | 'supervisor')` used in every server action and route handler (defense in depth on top of RLS).
+  - **Auth → "Allow new users to sign up" OFF.** Users exist only via `auth.admin.inviteUserByEmail()` called from an Admin-only server action. Bulk CSV invite for the initial ~80-person onboarding.
+  - **MFA (TOTP) enabled and mandatory.** On first sign-in a user sets a password, then must enroll an authenticator app before reaching any page. Every RLS policy requires an `aal2` session (see `is_active()`), so a password-only session can read nothing.
+  - Admin action to **reset a user's MFA** (lost phone), logged to `audit_events`.
+  - Email templates (invite, password reset) branded for SDC. Password policy: minimum length 12, leaked-password protection on.
+- Tables: `groups`, `group_memberships`, `profiles`, `profile_scope_groups`, `invitations`, `audit_events` (see schema).
+- Trigger `handle_new_auth_user()` links a new `auth.users` row to the pending invitation and creates the `profiles` row with the invited access level, scope, and group memberships.
+- Admin UI: invite employee (single or CSV), resend/revoke invite, change access level and scope, manage groups and memberships, reset MFA, **deactivate / reactivate**.
+- Guards: `requireUser()` and `requireAccess('admin' | 'manager' | 'support')` used in every server action and route handler (defense in depth on top of RLS).
 
 ### Deactivation (no deletion)
-1. Server action (admin only) sets `profiles.status = 'deactivated'`, `deactivated_at`, `deactivated_by`, `deactivation_reason`.
+1. Server action (Admin only) sets `profiles.status = 'deactivated'`, `deactivated_at`, `deactivated_by`, `deactivation_reason`.
 2. Calls `auth.admin.updateUserById(id, { ban_duration: '876000h' })` to block new logins and token refresh, and signs out existing sessions.
 3. RLS helper `public.is_active()` checks `profiles.status` on every request, so a still-valid JWT loses access **immediately** (we do not rely on JWT claims alone, which can be up to 1 hour stale).
 4. `auth.users` rows are **never deleted**; `profiles.id` references `auth.users(id) ON DELETE RESTRICT`.
-5. All history (acknowledgments, attempts, AI logs) remains intact and visible to Admins.
+5. All history (acknowledgments, attempts, AI logs) remains intact and visible in reports.
 6. Reactivation reverses steps 1–2 and is logged.
 
-### RBAC model
-| Capability | Admin | Supervisor | Staff |
-|---|---|---|---|
-| Invite / deactivate employees, change roles | ✅ | — | — |
-| Create, publish, archive policies & media | ✅ | — | — |
-| Build quizzes, set passing scores | ✅ | — | — |
-| View published content assigned to them | ✅ | ✅ | ✅ |
-| Sign policies, take quizzes | ✅ | ✅ | ✅ |
-| View compliance of their team **[TBD: direct reports vs. department vs. site]** | ✅ (all) | ✅ (team) | — |
-| Export CSV audit reports | ✅ | ✅ (team) **[TBD]** | — |
-| Review AI Q&A logs | ✅ | — | — |
+### Permission matrix
+"In scope" = everyone for Admins and Global Managers/Support; members of the assigned groups for Group-scoped Managers/Support.
+
+| Capability | Admin | Manager | Support | User |
+|---|---|---|---|---|
+| Invite / deactivate users, change access levels & scopes | ✅ | — | — | — |
+| Create groups, manage group memberships | ✅ | — | — | — |
+| Reset a user's MFA | ✅ | — | — | — |
+| Add, publish, and remove (archive) policies & media | ✅ | ✅ | — | — |
+| Build quizzes, set passing scores | ✅ | ✅ | — | — |
+| Create assignments | ✅ | ✅ (in scope) | — | — |
+| View all documents, including drafts | ✅ | ✅ | — | — |
+| View compliance dashboard | ✅ | ✅ (in scope) | ✅ (in scope) | — |
+| Run reports & CSV exports | ✅ | ✅ (in scope) | ✅ (in scope) | — |
+| Review AI Q&A logs | ✅ | — | — | — |
+| View own assigned documents, sign, watch, take quizzes | ✅ | ✅ | ✅ | ✅ |
+| Search & AI assistant (published policies they may see) | ✅ | ✅ | ✅ | ✅ |
+
+**"Remove" means archive, not delete.** A removed document disappears from employee views, search and the AI assistant, but the file and every signature against it are kept for audit. The only true delete is a **draft that was never published** (no compliance history exists for it).
 
 ### Acceptance criteria
 - Visiting `/signup` or calling `auth.signUp()` fails; only invited emails can set a password.
+- A session that has not completed MFA (`aal1`) gets no rows from any table.
 - A deactivated user with a live session gets no rows from any table on their next request.
-- A Staff user cannot read another employee's profile, acks, or attempts (pgTAP test).
-- Role changes and deactivations appear in `audit_events`.
+- A User cannot read another employee's profile, acks, or attempts (pgTAP test).
+- A Group-scoped Manager or Support person cannot see employees outside their groups (pgTAP test).
+- A Manager cannot invite, deactivate, or change any user; Support cannot write anything (pgTAP + route tests).
+- Access level, scope, group, MFA-reset and deactivation changes appear in `audit_events`.
 - `npm run build` passes.
 
 ---
@@ -137,23 +165,23 @@ supabase/
 - Object paths: `policies/{policy_id}/v{version_number}/{sha256}.pdf`, `media/{media_asset_id}/v{version_number}/{sha256}.{ext}`. Paths are never reused, so archived versions remain retrievable.
 - **No `storage.objects` SELECT policy for `authenticated`.** All downloads go through `GET /api/files/[versionId]`, which checks access in Postgres (RLS on the version row) and returns a signed URL via the service-role client.
 - Signed URL TTL: **5 min** for PDFs and images; **duration + 10 min** (capped at 2 h) for video/audio so range requests keep working during playback.
-- Uploads: admin-only server action issues a signed **upload** URL; the server validates MIME type (magic bytes, not just extension), size, and computes SHA-256 after upload.
+- Uploads: Admin/Manager-only server action issues a signed **upload** URL; the server validates MIME type (magic bytes, not just extension), size, and computes SHA-256 after upload.
 
 ### Versioning
 - `policies` / `media_assets` hold stable identity and metadata; `policy_versions` / `media_versions` hold each file.
 - Lifecycle: `draft → published → archived`. Only one `published` version per policy (partial unique index).
 - Trigger `archive_previous_policy_version()`: when a version is set to `published`, the previously published version for that policy is set to `archived` with `archived_at = now()` in the same transaction. Same for media.
 - Published and archived versions are immutable (trigger blocks updates to file/content columns).
-- Policy audience: `allowed_roles app_role[]` plus optional department/site targeting via `content_audiences` **[TBD]**.
+- Audience: by default a policy or media item is visible to **everyone**. Admins/Managers can restrict it to one or more **groups** via `content_audiences`. Admins and Managers always see all content; Support sees all published content.
 
 ### UI
-- Admin: policy list, create policy, upload new version (draft), preview, publish (with change summary + effective date + "requires re-acknowledgment" flag), archive, version history.
+- Admin/Manager: policy list, create policy, upload new version (draft), preview, publish (with change summary + effective date + "requires re-acknowledgment" flag), archive ("remove"), delete unpublished draft, version history.
 - Employee: policy library filtered to what they can see, in-browser PDF viewer, media player.
 
 ### Acceptance criteria
 - Direct bucket URLs return 400/403; only signed URLs work and they expire.
 - Publishing v2 archives v1 automatically; v1 remains downloadable to Admins.
-- Staff cannot see drafts (pgTAP test).
+- Users and Support cannot see drafts; Users cannot see content restricted to groups they are not in (pgTAP test).
 - `npm run build` passes.
 
 ---
@@ -195,12 +223,12 @@ supabase/
 
 ## Phase 4 — Training & Testing Module
 
-**Goal:** Admins attach quizzes (multiple-choice, true/false) to policies or media, set passing scores, and every attempt is graded strictly on the server and logged.
+**Goal:** Admins and Managers attach quizzes (multiple-choice, true/false) to policies or media, set passing scores, and every attempt is graded strictly on the server and logged.
 
 ### Design
 - Quiz targets exactly one policy **or** one media asset (check constraint).
 - Questions: `multiple_choice` (one or more correct options **[TBD: single vs multi-select]**) and `true_false` (stored as two options).
-- **Answer keys live in a separate table `quiz_answer_keys` with Admin-only RLS.** Employees can read `quiz_questions` and `quiz_options` (no correctness data) only for quizzes assigned to them.
+- **Answer keys live in a separate table `quiz_answer_keys` readable only by Admins and Managers.** Employees can read `quiz_questions` and `quiz_options` (no correctness data) only for quizzes assigned to them.
 - Quizzes are versioned: once a quiz revision has attempts, it is locked. Editing creates a new revision so historical attempts remain gradeable and explainable.
 - Settings per quiz: passing score (%), max attempts (null = unlimited), shuffle questions/options, optional time limit, whether to show correct answers after submission.
 
@@ -215,7 +243,7 @@ supabase/
 - Attempts and answers are append-only after submission (trigger blocks changes once `submitted_at` is set).
 
 ### Acceptance criteria
-- A Staff session cannot select from `quiz_answer_keys` (pgTAP test).
+- User and Support sessions cannot select from `quiz_answer_keys` (pgTAP test).
 - Submitting a forged score field is ignored; only server grading counts.
 - Every attempt (pass or fail) is retained.
 - `npm run build` passes.
@@ -224,28 +252,28 @@ supabase/
 
 ## Phase 5 — Admin Compliance Dashboard
 
-**Goal:** Admins (and Supervisors for their team) see who has completed what, export audit-grade CSVs, and the system emails reminders automatically.
+**Goal:** Admins, Managers and Support (each within their scope) see who has completed what, export audit-grade CSVs, and the system emails reminders automatically.
 
 ### Assignments & requirements
-- `assignments` define who must complete what: target = policy, media, or quiz; audience = everyone, role, department, site, or a specific user; due date or "due N days after hire/assignment".
+- `assignments` define who must complete what: target = policy, media, or quiz; audience = everyone, one or more groups, an access level, or a specific user; due date or "due N days after hire/assignment".
 - View `v_user_requirements` expands assignments to one row per (user, item) for **active** employees, with status: `not_started | in_progress | completed | overdue`.
 - Completion rules: policy → acknowledgment of the current published version; media → watch complete; quiz → a passing attempt.
 
 ### Dashboard
-- Overview: overall completion %, overdue count, by department/site/module.
+- Overview: overall completion %, overdue count, by group and by module.
 - Drill-down: by employee (all requirements) and by module (all employees).
-- Filters: department, site, role, status, date range, include/exclude deactivated.
-- Supervisors see the same views scoped to their team via RLS.
+- Filters: group, access level, status, date range, include/exclude deactivated.
+- Group-scoped Managers and Support see the same views limited to their groups, enforced by RLS (`public.can_oversee()`).
 
 ### CSV audit exports
-- `GET /api/exports/acknowledgments.csv`, `/quiz-attempts.csv`, `/completion.csv`, `/ai-interactions.csv` (admin).
+- `GET /api/exports/acknowledgments.csv`, `/quiz-attempts.csv`, `/completion.csv` (Admin, Manager, Support, in scope); `/ai-interactions.csv` (Admin).
 - Server-generated, streamed, UTC ISO-8601 timestamps, includes policy version number and IP.
 - Each export is itself logged to `audit_events` (who exported what, with which filters).
 - CSV-injection safe (prefix cells beginning with `= + - @` with `'`).
 
 ### Email reminders (Resend)
 - Vercel Cron → `POST /api/cron/reminders` (requires `Authorization: Bearer ${CRON_SECRET}`), daily at a configured local time **[TBD]**.
-- Sends: new assignment, due in N days, overdue, weekly supervisor digest.
+- Sends: new assignment, due in N days, overdue, weekly digest to Managers for their scope.
 - `email_notifications` table records every send (Resend message ID, status) and prevents duplicates via a unique key (user, item, reminder type, date).
 - Deactivated users are never emailed.
 
@@ -263,7 +291,7 @@ supabase/
 
 ### 6.1 Enable pgvector
 - Migration: `create extension if not exists vector with schema extensions;`
-- Embedding model and dimension **[TBD — Anthropic does not offer an embeddings endpoint; candidate: Voyage AI `voyage-3.5`, 1024 dims]**. Dimension is fixed in the column type, so it must be chosen before this migration.
+- Embeddings: **Voyage AI** (approved 2026-11-30; Anthropic has no embeddings endpoint and recommends Voyage). Model `voyage-3.5`, 1024 dimensions, `input_type: "document"` for chunks and `"query"` for searches. Called server-side only with `VOYAGE_API_KEY`. The dimension is fixed in the column type, so changing models later means re-embedding all chunks.
 
 ### 6.2 Ingestion (on PDF publication only)
 - Trigger on `policy_versions` status → `published` inserts a row into `ingestion_jobs`.
@@ -271,14 +299,14 @@ supabase/
   1. Download the PDF from `policy-documents` via service role.
   2. Extract text per page server-side (`unpdf` / `pdfjs-dist`, Node runtime). Flag PDFs with no extractable text for OCR **[TBD]**.
   3. Chunk by heading/section, ~500–800 tokens with ~15% overlap; never cross page boundaries without recording `page_start`/`page_end`.
-  4. Attach metadata: `policy_id`, `policy_version_id`, `version_number`, `policy_title`, `category_id`, `page_start`, `page_end`, `section_heading`, `status`, `allowed_roles`.
+  4. Attach metadata: `policy_id`, `policy_version_id`, `version_number`, `policy_title`, `category_id`, `page_start`, `page_end`, `section_heading`, `status`, `audience_group_ids`.
   5. Embed and insert into `policy_chunks`. Generate `content_tsv` for full-text search.
 - Only policy PDFs are ingested: `policy_chunks` has a FK to `policy_versions` only (never `media_versions`), so video, image, and audio files can never enter the index.
 
 ### 6.3 Status sync (draft/archived exclusion)
 - Trigger `sync_chunk_status()` on `policy_versions` updates `policy_chunks.status` when a version is archived.
-- Trigger on `policies.allowed_roles` change updates `policy_chunks.allowed_roles`.
-- RLS on `policy_chunks`: `status = 'published' AND public.current_app_role() = ANY(allowed_roles) AND public.is_active()`. Admins additionally see archived chunks only via an explicit admin-only RPC, never through the assistant.
+- Trigger on `content_audiences` changes updates `policy_chunks.audience_group_ids`.
+- RLS on `policy_chunks`: `status = 'published' AND public.is_active() AND (audience_group_ids = '{}' OR audience_group_ids && public.my_group_ids())`. Archived chunks are never returned by search or the assistant for anyone.
 
 ### 6.4 Hybrid search
 - SQL function `search_policy_chunks(query_text, query_embedding, category_ids, match_count)` — `SECURITY INVOKER`, so RLS applies:
@@ -301,7 +329,7 @@ supabase/
 
 ### Acceptance criteria
 - A chunk from a draft or archived version is never returned by search or the assistant (pgTAP + integration test).
-- A Staff user never retrieves a chunk restricted to Supervisors/Admins.
+- A User never retrieves a chunk from a policy restricted to groups they are not in.
 - No media file content exists in `policy_chunks`.
 - Every assistant answer includes at least one valid (Policy Name, Version) citation or the not-found message.
 - `npm run build` passes.
@@ -319,12 +347,13 @@ create extension if not exists pgcrypto  with schema extensions;
 create extension if not exists citext    with schema extensions;
 create extension if not exists vector    with schema extensions;   -- Phase 6
 
-create type app_role          as enum ('admin', 'supervisor', 'staff');
+create type access_level      as enum ('admin', 'manager', 'support', 'user');
+create type oversight_scope   as enum ('global', 'groups');   -- for manager/support
 create type employee_status   as enum ('invited', 'active', 'deactivated');
 create type content_status    as enum ('draft', 'published', 'archived');
 create type media_kind        as enum ('video', 'image', 'audio');
 create type question_type     as enum ('multiple_choice', 'true_false');
-create type audience_type     as enum ('everyone', 'role', 'department', 'site', 'user');
+create type audience_type     as enum ('everyone', 'group', 'access_level', 'user');
 create type assignment_target as enum ('policy', 'media', 'quiz');
 create type ingestion_state   as enum ('queued', 'processing', 'succeeded', 'failed');
 ```
@@ -332,19 +361,14 @@ create type ingestion_state   as enum ('queued', 'processing', 'succeeded', 'fai
 ### Phase 1 — Organization, people, audit
 
 ```sql
-create table departments (
-  id          uuid primary key default gen_random_uuid(),
-  name        text not null unique,
-  is_active   boolean not null default true,
-  created_at  timestamptz not null default now()
-);
-
-create table sites (                         -- client posts / offices  [TBD]
-  id          uuid primary key default gen_random_uuid(),
-  name        text not null unique,
-  address     text,
-  is_active   boolean not null default true,
-  created_at  timestamptz not null default now()
+-- Admin-configurable groups (site, shift, team, department, ...)
+create table groups (
+  id           uuid primary key default gen_random_uuid(),
+  name         text not null unique,
+  description  text,
+  is_active    boolean not null default true,
+  created_by   uuid,                         -- FK to profiles added below
+  created_at   timestamptz not null default now()
 );
 
 create table profiles (
@@ -352,11 +376,9 @@ create table profiles (
   employee_number      text unique,
   full_name            text not null,
   email                extensions.citext not null unique,
-  role                 app_role not null default 'staff',
+  access_level         access_level not null default 'user',
+  oversight_scope      oversight_scope,                 -- required for manager/support, null otherwise
   status               employee_status not null default 'invited',
-  department_id        uuid references departments(id),
-  site_id              uuid references sites(id),
-  supervisor_id        uuid references profiles(id),
   job_title            text,
   hired_on             date,
   activated_at         timestamptz,
@@ -365,29 +387,47 @@ create table profiles (
   deactivation_reason  text,
   created_at           timestamptz not null default now(),
   updated_at           timestamptz not null default now(),
-  constraint no_self_supervision check (supervisor_id is distinct from id),
+  constraint scope_matches_level check (
+    (access_level in ('manager','support')) = (oversight_scope is not null)
+  ),
   constraint deactivation_fields check (
     (status = 'deactivated') = (deactivated_at is not null)
   )
 );
-create index on profiles (department_id);
-create index on profiles (site_id);
-create index on profiles (supervisor_id);
+alter table groups add constraint groups_created_by_fk foreign key (created_by) references profiles(id);
+-- (groups is created first in the migration; the FK is added after profiles exists)
+
+-- Which groups an employee belongs to (many-to-many)
+create table group_memberships (
+  group_id    uuid not null references groups(id),
+  user_id     uuid not null references profiles(id),
+  added_by    uuid references profiles(id),
+  added_at    timestamptz not null default now(),
+  primary key (group_id, user_id)
+);
+create index on group_memberships (user_id);
+
+-- Which groups a Group-scoped Manager/Support person oversees
+create table profile_scope_groups (
+  profile_id  uuid not null references profiles(id),
+  group_id    uuid not null references groups(id),
+  primary key (profile_id, group_id)
+);
 
 create table invitations (
-  id             uuid primary key default gen_random_uuid(),
-  email          extensions.citext not null,
-  full_name      text not null,
-  role           app_role not null default 'staff',
-  department_id  uuid references departments(id),
-  site_id        uuid references sites(id),
-  supervisor_id  uuid references profiles(id),
-  invited_by     uuid not null references profiles(id),
-  invited_at     timestamptz not null default now(),
-  expires_at     timestamptz not null default now() + interval '7 days',
-  accepted_at    timestamptz,
-  revoked_at     timestamptz,
-  auth_user_id   uuid references auth.users(id)
+  id               uuid primary key default gen_random_uuid(),
+  email            extensions.citext not null,
+  full_name        text not null,
+  access_level     access_level not null default 'user',
+  oversight_scope  oversight_scope,
+  group_ids        uuid[] not null default '{}',       -- memberships to create on accept
+  scope_group_ids  uuid[] not null default '{}',       -- oversight groups if scope = 'groups'
+  invited_by       uuid not null references profiles(id),
+  invited_at       timestamptz not null default now(),
+  expires_at       timestamptz not null default now() + interval '7 days',
+  accepted_at      timestamptz,
+  revoked_at       timestamptz,
+  auth_user_id     uuid references auth.users(id)
 );
 create unique index invitations_one_open_per_email
   on invitations (email) where accepted_at is null and revoked_at is null;
@@ -397,7 +437,7 @@ create table audit_events (
   id           bigint generated always as identity primary key,
   occurred_at  timestamptz not null default now(),
   actor_id     uuid references profiles(id),
-  action       text not null,           -- e.g. 'user.invited', 'user.deactivated', 'policy.published', 'export.csv'
+  action       text not null,           -- e.g. 'user.invited', 'user.deactivated', 'user.mfa_reset', 'group.member_added', 'policy.published', 'export.csv'
   entity_type  text not null,
   entity_id    text,
   ip_address   inet,
@@ -414,33 +454,69 @@ create index on audit_events (actor_id, occurred_at desc);
 
 ```sql
 -- SECURITY DEFINER + fixed search_path; read-only; used inside policies.
-create function public.current_app_role() returns app_role
-  language sql stable security definer set search_path = '' as $$
-  select role from public.profiles
-  where id = (select auth.uid()) and status = 'active'
-$$;
 
+-- Active employee with an MFA-verified (aal2) session. Every policy calls this.
 create function public.is_active() returns boolean
   language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from public.profiles
+  select coalesce((select auth.jwt()) ->> 'aal', '') = 'aal2'
+     and exists (select 1 from public.profiles
                  where id = (select auth.uid()) and status = 'active')
+$$;
+
+create function public.my_access_level() returns public.access_level
+  language sql stable security definer set search_path = '' as $$
+  select access_level from public.profiles
+  where id = (select auth.uid()) and status = 'active'
 $$;
 
 create function public.is_admin() returns boolean
   language sql stable security definer set search_path = '' as $$
-  select public.current_app_role() = 'admin'
+  select public.is_active() and public.my_access_level() = 'admin'
 $$;
 
--- [TBD] direct reports only vs. full reporting chain vs. department/site
-create function public.supervises(target uuid) returns boolean
+-- Admin or Manager: may create/publish/archive content and quizzes
+create function public.can_manage_content() returns boolean
   language sql stable security definer set search_path = '' as $$
-  with recursive chain as (
-    select id from public.profiles where supervisor_id = (select auth.uid())
-    union
-    select p.id from public.profiles p join chain c on p.supervisor_id = c.id
+  select public.is_active() and public.my_access_level() in ('admin','manager')
+$$;
+
+-- Admin, Manager or Support: may open the compliance dashboard and reports
+create function public.can_view_reports() returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select public.is_active() and public.my_access_level() in ('admin','manager','support')
+$$;
+
+create function public.my_group_ids() returns uuid[]
+  language sql stable security definer set search_path = '' as $$
+  select coalesce(array_agg(group_id), '{}') from public.group_memberships
+  where user_id = (select auth.uid())
+$$;
+
+-- Is `target` an employee I am allowed to oversee in reports?
+create function public.can_oversee(target uuid) returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select public.can_view_reports() and (
+    public.my_access_level() = 'admin'
+    or exists (select 1 from public.profiles me
+               where me.id = (select auth.uid()) and me.oversight_scope = 'global')
+    or exists (select 1
+               from public.profile_scope_groups s
+               join public.group_memberships m on m.group_id = s.group_id
+               where s.profile_id = (select auth.uid()) and m.user_id = target)
   )
-  select public.current_app_role() = 'supervisor'
-     and exists (select 1 from chain where id = target)
+$$;
+
+-- May I see this policy? (in my audience, or I manage content / am Support)
+-- Created in the Phase 2 migration, after content_audiences exists.
+create function public.can_view_policy(p_policy_id uuid) returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select public.is_active() and (
+    public.can_manage_content()
+    or public.my_access_level() = 'support'
+    or not exists (select 1 from public.content_audiences a where a.policy_id = p_policy_id)
+    or exists (select 1 from public.content_audiences a
+               where a.policy_id = p_policy_id and a.group_id = any(public.my_group_ids()))
+  )
 $$;
 
 -- Append-only guard reused by every log table
@@ -459,13 +535,12 @@ alter table profiles force row level security;
 
 create policy profiles_select_self on profiles for select to authenticated
   using (id = (select auth.uid()) and public.is_active());
-create policy profiles_select_team on profiles for select to authenticated
-  using (public.supervises(id));
-create policy profiles_select_admin on profiles for select to authenticated
-  using (public.is_admin());
+create policy profiles_select_oversight on profiles for select to authenticated
+  using (public.can_oversee(id));
 create policy profiles_update_admin on profiles for update to authenticated
   using (public.is_admin()) with check (public.is_admin());
 -- No INSERT/DELETE policies: rows are created by the auth trigger, never deleted.
+-- Managers and Support have no write policy on profiles, groups or memberships.
 
 alter table audit_events enable row level security;
 alter table audit_events force row level security;
@@ -493,7 +568,6 @@ create table policies (
   description           text,
   category_id           uuid references categories(id),
   owner_id              uuid references profiles(id),
-  allowed_roles         app_role[] not null default '{admin,supervisor,staff}',
   current_version_id    uuid,                        -- FK added after policy_versions
   review_cycle_months   int,
   next_review_on        date,
@@ -536,7 +610,6 @@ create table media_assets (
   kind                media_kind not null,
   category_id         uuid references categories(id),
   related_policy_id   uuid references policies(id),
-  allowed_roles       app_role[] not null default '{admin,supervisor,staff}',
   current_version_id  uuid,
   created_by          uuid not null references profiles(id),
   created_at          timestamptz not null default now(),
@@ -572,20 +645,20 @@ alter table media_assets add constraint media_current_version_fk
 alter table policy_versions add constraint policy_required_media_fk
   foreign key (required_media_version_id) references media_versions(id);
 
--- Optional finer targeting beyond allowed_roles [TBD]
+-- Group targeting. No rows for an item = visible to everyone.
 create table content_audiences (
   id             uuid primary key default gen_random_uuid(),
   policy_id      uuid references policies(id),
   media_asset_id uuid references media_assets(id),
-  department_id  uuid references departments(id),
-  site_id        uuid references sites(id),
-  constraint one_target check (num_nonnulls(policy_id, media_asset_id) = 1)
+  group_id       uuid not null references groups(id),
+  constraint one_target check (num_nonnulls(policy_id, media_asset_id) = 1),
+  unique nulls not distinct (policy_id, media_asset_id, group_id)
 );
 ```
 
 Triggers: `archive_previous_policy_version()`, `archive_previous_media_version()` (on publish: archive prior published, set `policies.current_version_id`), `lock_published_version()` (block changes to file columns once status ≠ draft).
 
-RLS summary: Admin full read/write; others `SELECT` only `status = 'published'` rows where `current_app_role() = any(allowed_roles)` and `is_active()`.
+RLS summary: Admin and Manager (`can_manage_content()`) full read/write on content tables, no DELETE except on `draft` versions that were never published. Support `SELECT` all published rows. Users `SELECT` only `status = 'published'` rows where `can_view_policy()` (or the media equivalent) is true.
 
 ### Phase 3 — Acknowledgments & watch tracking
 
@@ -628,7 +701,7 @@ create table media_watch_progress (
 );
 ```
 
-RLS: users `SELECT` own rows; Supervisors `SELECT` team rows; Admins `SELECT` all. **No INSERT/UPDATE/DELETE policies for `authenticated`**: writes happen only through server routes using the service role. `policy_acknowledgments` and `media_watch_events` get the `forbid_mutation` trigger and `REVOKE UPDATE, DELETE, TRUNCATE`.
+RLS: users `SELECT` own rows; Admin/Manager/Support `SELECT` rows where `can_oversee(user_id)`. **No INSERT/UPDATE/DELETE policies for `authenticated`**: writes happen only through server routes using the service role. `policy_acknowledgments` and `media_watch_events` get the `forbid_mutation` trigger and `REVOKE UPDATE, DELETE, TRUNCATE`.
 
 ### Phase 4 — Quizzes
 
@@ -706,7 +779,7 @@ create table quiz_attempt_answers (
 );
 ```
 
-RLS: `quiz_answer_keys` → Admin only. `quizzes/questions/options` → Admin all; others only published quizzes they are assigned. `quiz_attempts/answers` → owner, team supervisor, Admin may `SELECT`; **no write policies for `authenticated`** (server-only writes); trigger blocks any change to an attempt after `submitted_at` is set and blocks all updates/deletes on `quiz_attempt_answers`.
+RLS: `quiz_answer_keys` → Admin and Manager only. `quizzes/questions/options` → Admin/Manager all; everyone else only published quizzes they are assigned. `quiz_attempts/answers` → owner, plus anyone where `can_oversee(user_id)`, may `SELECT`; **no write policies for `authenticated`** (server-only writes); trigger blocks any change to an attempt after `submitted_at` is set and blocks all updates/deletes on `quiz_attempt_answers`.
 
 ### Phase 5 — Assignments, reminders
 
@@ -718,9 +791,8 @@ create table assignments (
   media_asset_id   uuid references media_assets(id),
   quiz_id          uuid references quizzes(id),
   audience         audience_type not null,
-  audience_role    app_role,
-  department_id    uuid references departments(id),
-  site_id          uuid references sites(id),
+  audience_level   access_level,
+  group_id         uuid references groups(id),
   user_id          uuid references profiles(id),
   due_on           date,
   due_days_after   int,                                 -- relative to hire/assignment
@@ -733,7 +805,7 @@ create table assignments (
 create table email_notifications (
   id                 bigint generated always as identity primary key,
   user_id            uuid not null references profiles(id),
-  template           text not null,          -- 'assignment_new','due_soon','overdue','supervisor_digest'
+  template           text not null,          -- 'assignment_new','due_soon','overdue','manager_digest'
   assignment_id      uuid references assignments(id),
   dedupe_key         text not null unique,
   resend_message_id  text,
@@ -775,9 +847,9 @@ create table policy_chunks (
   content            text not null,
   token_count        int,
   content_tsv        tsvector generated always as (to_tsvector('english', coalesce(section_heading,'') || ' ' || content)) stored,
-  embedding          extensions.vector(1024) not null,                -- [TBD dimension]
+  embedding          extensions.vector(1024) not null,                -- voyage-3.5
   status             content_status not null,
-  allowed_roles      app_role[] not null,
+  audience_group_ids uuid[] not null default '{}',                   -- empty = everyone
   created_at         timestamptz not null default now(),
   unique (policy_version_id, chunk_index)
 );
@@ -791,7 +863,7 @@ alter table policy_chunks force row level security;
 create policy chunks_select_published on policy_chunks for select to authenticated
   using (status = 'published'
          and public.is_active()
-         and public.current_app_role() = any(allowed_roles));
+         and (audience_group_ids = '{}' or audience_group_ids && public.my_group_ids()));
 -- No write policies: only the ingestion job (service role) writes chunks.
 
 create table ai_interactions (
@@ -839,6 +911,9 @@ RLS: `ai_interactions` → users `SELECT` own history; Admins `SELECT` all; no w
 - Unit tests for grading, chunking, RRF fusion, CSV escaping.
 - Playwright smoke tests for invite → login → sign → quiz flows.
 
+**Scale**
+- ~80 employees today, under 100 planned. Supabase Pro and Resend's entry tier comfortably cover this; HNSW and full-text indexes are more than enough at this size. No caching or queueing infrastructure beyond `ingestion_jobs` is needed.
+
 **Environments**
 - Local (Supabase CLI) → Preview (Vercel preview + Supabase branch or staging project) → Production.
 - Migrations applied via Supabase CLI in CI; no manual schema edits in production.
@@ -854,17 +929,20 @@ RLS: `ai_interactions` → users `SELECT` own history; Admins `SELECT` all; no w
 
 ## Open Questions
 
-To be answered before Phase 1 implementation starts:
+### Answered (2026-11-30)
+- **Headcount:** 75–80 now, under 100 planned.
+- **Structure:** Admin-configurable groups; employees can be in several groups.
+- **Oversight scope:** each Manager/Support person is either Global or limited to selected groups.
+- **Access levels:** Admin, Manager (Directors & Managers), Support (secretary/admin assistant), User. Every person has an employee account.
+- **Sign-in:** password + MFA for everyone.
+- **Policy targeting:** by group (covered by the groups design).
+- **Embeddings:** Voyage AI.
 
-1. **Headcount:** How many employees now, and expected in 2–3 years? (Drives Supabase plan, Resend volume, and whether we need bulk CSV invite.)
-2. **Structure:** What departments exist? Are "sites" client posts/locations where officers are assigned? Can an employee belong to more than one department or site?
-3. **Supervisor scope:** Should a Supervisor see (a) only their direct reports, (b) their full reporting chain, or (c) everyone in their department/site?
-4. **Roles:** Are Admin / Supervisor / Staff enough, or do you need e.g. HR or Training Coordinator (manage content but not users)? Can one person hold more than one role?
-5. **Login method:** Email + password, magic link, or SSO (Microsoft 365 / Google Workspace)? Do all officers have a company email address? MFA required for Admins?
-6. **Employee identifiers:** Should we store an employee number / guard license number? Is there an HRIS we should sync with?
-7. **Policy targeting:** Is `allowed_roles` enough, or do policies need to target specific departments/sites?
-8. **Embeddings provider:** Anthropic does not offer embeddings. OK to use Voyage AI (Anthropic's recommended partner) or another provider?
-9. **File sizes / Supabase plan:** Which Supabase plan? Largest expected video size?
-10. **Legacy data:** Do we need to import existing PowerDMS / Policy Tracker acknowledgment history?
-11. **Scanned PDFs:** Are any current policies scanned images (needing OCR)?
-12. **Retention & compliance:** Any state licensing, contract, or insurance requirements for how long signatures and training records must be kept?
+### Still open
+1. **Scoped Managers and content:** Can a Group-scoped Manager add/remove *any* document, or only documents targeted to their groups? (Plan assumes any document; scope limits only whose compliance they see.)
+2. **Employee identifiers:** Store an employee number / guard license number? Any HRIS or payroll system to sync with?
+3. **Company email:** Does every officer have an email address they can receive the invite and reset links at?
+4. **File sizes / Supabase plan:** Which Supabase plan? Largest expected training video?
+5. **Legacy data:** Import existing PowerDMS / Policy Tracker signature history?
+6. **Scanned PDFs:** Are any current policies scanned images (needing OCR)?
+7. **Retention:** Any state licensing, contract, or insurance rules for how long signatures and training records must be kept?
