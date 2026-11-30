@@ -31,7 +31,7 @@ Employees only. No public access, no public signup.
 2. **Nothing compliance-related is ever deleted.** Employees are deactivated, policies are archived, acknowledgments, quiz attempts, AI logs and audit events are append-only.
 3. **The server is the source of truth.** Grading, IP capture, signed-URL issuance, ingestion, and AI calls happen on the server. The browser is never trusted with answer keys, secrets, or service-role access.
 4. **Every version is immutable once published.** Changes create a new version; prior versions are archived, never overwritten.
-5. **Timestamps are `timestamptz` in UTC.** Display conversion happens in the UI only.
+5. **Timestamps are `timestamptz` in UTC.** Screens show each person's own time zone (from their browser). Acknowledgment reports and exports are stamped in **US Central time** (`America/Chicago`, CST/CDT) regardless of who runs them (`lib/time.ts`). Decided by Michael, 2026-11-30.
 6. **Each phase ships green.** A phase is not complete until `npm run build` passes, migrations apply cleanly from scratch, and the phase's RLS tests pass.
 
 ---
@@ -276,7 +276,7 @@ supabase/
 
 ### CSV audit exports
 - `GET /api/exports/acknowledgments.csv`, `/quiz-attempts.csv`, `/completion.csv` (Admin, Manager, Support, in scope); `/ai-interactions.csv` (Admin).
-- Server-generated, streamed, UTC ISO-8601 timestamps, includes policy version number and IP.
+- Server-generated, streamed, timestamps in US Central time as ISO-8601 with offset (`formatReportIso`, e.g. `2026-11-30T15:04:05-06:00`); PDF/on-screen reports use `formatReportTimestamp` (`2026-11-30 3:04:05 PM CST`). Includes policy version number and IP.
 - Each export is itself logged to `audit_events` (who exported what, with which filters).
 - CSV-injection safe (prefix cells beginning with `= + - @` with `'`).
 

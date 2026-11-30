@@ -3,7 +3,8 @@ import { z } from "zod";
 import { Badge, Card, PageHeader } from "@/components/ui";
 import { ACCESS_LEVEL_LABELS } from "@/lib/auth/access";
 import { requireAccess } from "@/lib/auth/guards";
-import { formatDateTime, STATUS_TONE } from "@/lib/format";
+import { LocalTime } from "@/components/local-time";
+import { STATUS_TONE } from "@/lib/time";
 import { createClient } from "@/lib/supabase/server";
 import {
   AccessForm,
@@ -83,14 +84,14 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
             <dt className="text-slate-500">Job title</dt>
             <dd>{person.job_title ?? "—"}</dd>
             <dt className="text-slate-500">Account created</dt>
-            <dd>{formatDateTime(person.created_at)}</dd>
+            <dd><LocalTime value={person.created_at} /></dd>
             <dt className="text-slate-500">Activated</dt>
-            <dd>{formatDateTime(person.activated_at)}</dd>
+            <dd><LocalTime value={person.activated_at} /></dd>
             {person.status === "deactivated" && (
               <>
                 <dt className="text-slate-500">Deactivated</dt>
                 <dd>
-                  {formatDateTime(person.deactivated_at)}
+                  <LocalTime value={person.deactivated_at} />
                   {person.deactivation_reason && <div className="text-xs text-slate-500">{person.deactivation_reason}</div>}
                 </dd>
               </>
@@ -104,9 +105,13 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
               {person.status === "invited" && (
                 <div className="space-y-2">
                   <p className="text-sm text-slate-600">
-                    {openInvitation
-                      ? `Invitation open until ${formatDateTime(openInvitation.expires_at)} (sent ${openInvitation.send_count}×).`
-                      : "No open invitation. Reissue one so they can finish setting up."}
+                    {openInvitation ? (
+                      <>
+                        Invitation open until <LocalTime value={openInvitation.expires_at} /> (sent {openInvitation.send_count}×).
+                      </>
+                    ) : (
+                      "No open invitation. Reissue one so they can finish setting up."
+                    )}
                   </p>
                   {openInvitation ? <InvitationButtons invitationId={openInvitation.id} /> : <ReissueForm userId={person.id} />}
                 </div>
@@ -168,7 +173,7 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
                 {(events ?? []).map((e) => (
                   <li key={e.id}>
                     <span className="font-mono text-xs">{e.action}</span>{" "}
-                    <span className="text-xs text-slate-500">{formatDateTime(e.occurred_at)}</span>
+                    <span className="text-xs text-slate-500"><LocalTime value={e.occurred_at} /></span>
                   </li>
                 ))}
               </ul>

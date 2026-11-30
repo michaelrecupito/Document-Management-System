@@ -3,7 +3,8 @@ import { ActionForm } from "@/components/action-form";
 import { Badge, Card, PageHeader, secondaryButtonClass } from "@/components/ui";
 import { ACCESS_LEVEL_LABELS } from "@/lib/auth/access";
 import { requireAccess } from "@/lib/auth/guards";
-import { formatDateTime, isPast, STATUS_TONE } from "@/lib/format";
+import { LocalTime } from "@/components/local-time";
+import { isPast, STATUS_TONE } from "@/lib/time";
 import { createClient } from "@/lib/supabase/server";
 import { resendInvitation, revokeInvitation } from "./actions";
 import { BulkInviteForm, InviteForm } from "./invite-forms";
@@ -137,7 +138,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
                           {expired ? <Badge tone="red">expired</Badge> : <Badge tone="amber">open</Badge>}
                         </div>
                         <p className="text-xs text-slate-500">
-                          Invited {formatDateTime(inv.invited_at)} · expires {formatDateTime(inv.expires_at)} · sent{" "}
+                          Invited <LocalTime value={inv.invited_at} /> · expires <LocalTime value={inv.expires_at} /> · sent{" "}
                           {inv.send_count}×
                         </p>
                         <div className="flex flex-wrap gap-2">

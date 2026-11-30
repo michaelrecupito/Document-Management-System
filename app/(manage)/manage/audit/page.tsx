@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Card, PageHeader } from "@/components/ui";
 import { requireAccess } from "@/lib/auth/guards";
-import { formatDateTime } from "@/lib/format";
+import { LocalTime } from "@/components/local-time";
 import { createClient } from "@/lib/supabase/server";
 
 const PAGE_SIZE = 100;
@@ -41,7 +41,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
             <tbody className="divide-y divide-slate-100 align-top">
               {(events ?? []).map((e) => (
                 <tr key={e.id}>
-                  <td className="whitespace-nowrap py-2 pr-4">{formatDateTime(e.occurred_at)}</td>
+                  <td className="whitespace-nowrap py-2 pr-4"><LocalTime value={e.occurred_at} /></td>
                   <td className="py-2 pr-4">
                     {e.actor_id ? (names.get(e.actor_id) ?? e.actor_id) : "System"}
                     {e.ip_address ? <div className="text-xs text-slate-500">{String(e.ip_address)}</div> : null}

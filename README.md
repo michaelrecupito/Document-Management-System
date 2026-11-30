@@ -31,6 +31,19 @@ Open the invite email in Mailpit, set a password, and scan the QR code with an a
 | `npm run test:integration` | Against the local stack: real sign-up, MFA, scope and deactivation checks |
 | `npm run db:types` | Regenerate `lib/supabase/database.types.ts` after a migration |
 
+## Time zones
+
+Times are stored in UTC. Screens show each person's own time zone (`components/local-time.tsx`).
+Acknowledgment reports and exports are stamped in US Central time (`America/Chicago`) via `lib/time.ts`.
+
+## Automation
+
+- `.github/workflows/ci.yml`: on every PR, lint, typecheck, unit tests, build, then a fresh local
+  Supabase with all migrations, pgTAP RLS tests, a generated-types check, and integration tests.
+- `.github/workflows/deploy-database.yml`: on merge to `main`, applies new migrations to production
+  (`supabase db push`). Needs repository secrets `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_ID`,
+  `SUPABASE_DB_PASSWORD`.
+
 ## Hosted Supabase settings (production)
 
 `supabase/config.jsonc` covers local development. Set the same in the hosted project dashboard:
@@ -40,4 +53,6 @@ Open the invite email in Mailpit, set a password, and scan the QR code with an a
 - **Auth → Passwords:** minimum length 12, require lowercase, uppercase and digits, leaked-password protection **on**.
 - **Auth → URL configuration:** Site URL = the portal URL (same as `SITE_URL`).
 - **Auth → Emails:** custom SMTP (Resend), and paste `supabase/templates/invite.html` and `recovery.html` into the Invite and Reset Password templates. Raise the email rate limit before bulk-inviting (~80 invites).
-- Run migrations with `supabase db push`; never edit the schema by hand.
+- Migrations are applied by the deploy-database workflow; never edit the schema by hand.
+- First Admin on a hosted project: in the SQL Editor run `select public.bootstrap_admin_invitation('<email>', '<name>');`,
+  then Authentication → Users → Send invitation to the same email.
