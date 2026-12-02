@@ -28,28 +28,28 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
       <PageHeader title="Audit log" description="Every change to people, access, scope, groups and invitations. Append-only." />
       <Card>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
+          <table className="sdc-table">
+            <thead>
               <tr>
-                <th className="py-2 pr-4">When</th>
-                <th className="py-2 pr-4">Who</th>
-                <th className="py-2 pr-4">Action</th>
-                <th className="py-2 pr-4">Subject</th>
-                <th className="py-2 pr-4">Details</th>
+                <th>When</th>
+                <th>Who</th>
+                <th>Action</th>
+                <th>Subject</th>
+                <th>Details</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 align-top">
+            <tbody className="align-top">
               {(events ?? []).map((e) => (
                 <tr key={e.id}>
-                  <td className="whitespace-nowrap py-2 pr-4"><LocalTime value={e.occurred_at} /></td>
-                  <td className="py-2 pr-4">
+                  <td className="whitespace-nowrap "><LocalTime value={e.occurred_at} /></td>
+                  <td>
                     {e.actor_id ? (names.get(e.actor_id) ?? e.actor_id) : "System"}
                     {e.ip_address ? <div className="text-xs text-slate-500">{String(e.ip_address)}</div> : null}
                   </td>
-                  <td className="py-2 pr-4 font-mono text-xs">{e.action}</td>
-                  <td className="py-2 pr-4">
+                  <td className="font-mono text-xs">{e.action}</td>
+                  <td>
                     {e.entity_type === "profile" && e.entity_id ? (
-                      <Link href={`/manage/users/${e.entity_id}`} className="text-blue-700 hover:underline">
+                      <Link href={`/manage/users/${e.entity_id}`} className="text-brand hover:underline">
                         {names.get(e.entity_id) ?? e.entity_id}
                       </Link>
                     ) : (
@@ -58,16 +58,16 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
                       </span>
                     )}
                   </td>
-                  <td className="max-w-md break-words py-2 pr-4 font-mono text-xs text-slate-600">{JSON.stringify(e.details)}</td>
+                  <td className="max-w-md break-words font-mono text-xs text-slate-600">{JSON.stringify(e.details)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
         <div className="mt-4 flex justify-between text-sm">
-          {page > 0 ? <Link href={`/manage/audit?page=${page - 1}`} className="text-blue-700 hover:underline">Newer</Link> : <span />}
+          {page > 0 ? <Link href={`/manage/audit?page=${page - 1}`} className="text-brand hover:underline">Newer</Link> : <span />}
           {(events ?? []).length === PAGE_SIZE && (
-            <Link href={`/manage/audit?page=${page + 1}`} className="text-blue-700 hover:underline">
+            <Link href={`/manage/audit?page=${page + 1}`} className="text-brand hover:underline">
               Older
             </Link>
           )}

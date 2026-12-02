@@ -51,7 +51,7 @@ export function AccessFields({
       </div>
 
       {needsScope(level) && (
-        <fieldset className="space-y-2 rounded-md border border-slate-200 p-3">
+        <fieldset className="space-y-2 border border-panel p-3">
           <legend className="px-1 text-sm font-medium text-slate-700">Whose records can they see?</legend>
           <label className="flex items-center gap-2 text-sm">
             <input type="radio" name="oversightScope" value="global" checked={scope === "global"} onChange={() => setScope("global")} />

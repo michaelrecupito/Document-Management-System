@@ -13,10 +13,10 @@ export default async function ResetPasswordPage() {
   if (!claims?.sub) {
     return (
       <>
-        <h1 className="mb-4 text-xl font-semibold text-slate-900">Reset your password</h1>
+        <h1 className="mb-4 font-display text-2xl font-bold uppercase leading-tight text-ink">Reset your password</h1>
         <RequestResetForm />
         <p className="mt-4 text-sm">
-          <Link href="/login" className="text-blue-700 hover:underline">
+          <Link href="/login" className="text-brand hover:underline">
             Back to sign in
           </Link>
         </p>
@@ -32,7 +32,7 @@ export default async function ResetPasswordPage() {
 
   return (
     <>
-      <h1 className="mb-4 text-xl font-semibold text-slate-900">Choose a new password</h1>
+      <h1 className="mb-4 font-display text-2xl font-bold uppercase leading-tight text-ink">Choose a new password</h1>
       <PasswordForm action={setNewPassword} submitLabel="Update password" />
     </>
   );
