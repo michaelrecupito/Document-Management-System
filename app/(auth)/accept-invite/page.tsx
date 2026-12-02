@@ -14,7 +14,7 @@ export default async function AcceptInvitePage() {
 
   return (
     <>
-      <h1 className="mb-2 text-xl font-semibold text-slate-900">Welcome to the SDC portal</h1>
+      <h1 className="mb-2 font-display text-2xl font-bold uppercase leading-tight text-ink">Welcome to the SDC portal</h1>
       <p className="mb-4 text-sm text-slate-600">
         Signed in as <span className="font-medium">{String(data.claims.email ?? "")}</span>. Choose a password, then
         set up your authenticator app.

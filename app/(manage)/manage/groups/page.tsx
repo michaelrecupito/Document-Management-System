@@ -17,25 +17,25 @@ export default async function GroupsPage() {
       <PageHeader title="Groups" description="Sites, shifts, teams or departments. Used for targeting content and scoping oversight." />
       <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
         <Card>
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
+          <table className="sdc-table">
+            <thead>
               <tr>
-                <th className="py-2 pr-4">Name</th>
-                <th className="py-2 pr-4">Members</th>
-                <th className="py-2 pr-4">Status</th>
+                <th>Name</th>
+                <th>Members</th>
+                <th>Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody>
               {(groups ?? []).map((g) => (
                 <tr key={g.id}>
-                  <td className="py-2 pr-4">
-                    <Link href={`/manage/groups/${g.id}`} className="font-medium text-blue-700 hover:underline">
+                  <td>
+                    <Link href={`/manage/groups/${g.id}`} className="font-medium text-brand hover:underline">
                       {g.name}
                     </Link>
                     {g.description && <div className="text-xs text-slate-500">{g.description}</div>}
                   </td>
-                  <td className="py-2 pr-4">{g.group_memberships[0]?.count ?? 0}</td>
-                  <td className="py-2 pr-4">{g.is_active ? <Badge tone="green">active</Badge> : <Badge>inactive</Badge>}</td>
+                  <td>{g.group_memberships[0]?.count ?? 0}</td>
+                  <td>{g.is_active ? <Badge tone="green">active</Badge> : <Badge>inactive</Badge>}</td>
                 </tr>
               ))}
               {(groups ?? []).length === 0 && (

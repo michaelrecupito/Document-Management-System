@@ -14,7 +14,7 @@ export default async function DashboardPage() {
 
   return (
     <>
-      <PageHeader title={`Welcome, ${user.fullName}`} description="Your policies and training in one place." />
+      <PageHeader eyebrow="My dashboard" title={`Welcome, ${user.fullName}`} description="Your policies and training in one place." />
       <div className="grid gap-6 md:grid-cols-2">
         <Card title="My documents">
           <p className="text-sm text-slate-600">Policies assigned to you for reading and signing will appear here.</p>

@@ -59,7 +59,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
           <Link
             key={f}
             href={`/manage/users?status=${f}`}
-            className={`rounded-full px-3 py-1 ${f === filter ? "bg-[#0f2a4a] text-white" : "bg-white text-slate-700 ring-1 ring-slate-200"}`}
+            className={`px-3 py-1 text-xs font-bold uppercase tracking-[0.06em] ${f === filter ? "bg-brand text-white" : "bg-white text-brand ring-1 ring-panel"}`}
           >
             {FILTERS[f]}
           </Link>
@@ -68,34 +68,34 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
 
       <Card>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
+          <table className="sdc-table">
+            <thead>
               <tr>
-                <th className="py-2 pr-4">Name</th>
-                <th className="py-2 pr-4">Email</th>
-                <th className="py-2 pr-4">Access</th>
-                <th className="py-2 pr-4">Groups</th>
-                <th className="py-2 pr-4">Status</th>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Access</th>
+                <th>Groups</th>
+                <th>Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody>
               {(people ?? []).map((p) => (
                 <tr key={p.id}>
-                  <td className="py-2 pr-4">
-                    <Link href={`/manage/users/${p.id}`} className="font-medium text-blue-700 hover:underline">
+                  <td>
+                    <Link href={`/manage/users/${p.id}`} className="font-medium text-brand hover:underline">
                       {p.full_name}
                     </Link>
                     {p.job_title && <div className="text-xs text-slate-500">{p.job_title}</div>}
                   </td>
-                  <td className="py-2 pr-4">{p.email}</td>
-                  <td className="py-2 pr-4">
+                  <td>{p.email}</td>
+                  <td>
                     {ACCESS_LEVEL_LABELS[p.access_level]}
                     {p.oversight_scope && <span className="text-xs text-slate-500"> ({p.oversight_scope})</span>}
                   </td>
-                  <td className="py-2 pr-4 text-slate-600">
+                  <td className="text-slate-600">
                     {p.group_memberships.map((m) => m.groups?.name).filter(Boolean).join(", ") || "—"}
                   </td>
-                  <td className="py-2 pr-4">
+                  <td>
                     <Badge tone={STATUS_TONE[p.status]}>{p.status === "invited" ? "pending" : p.status}</Badge>
                   </td>
                 </tr>

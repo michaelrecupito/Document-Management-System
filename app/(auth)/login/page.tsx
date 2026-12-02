@@ -15,11 +15,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
 
   return (
     <>
-      <h1 className="mb-4 text-xl font-semibold text-slate-900">Sign in</h1>
-      {notice && <p className="mb-4 rounded-md bg-slate-100 p-3 text-sm text-slate-700">{notice}</p>}
+      <h1 className="mb-4 font-display text-2xl font-bold uppercase leading-tight text-ink">Sign in</h1>
+      {notice && <p className="mb-4 border-l-4 border-accent bg-slate-100 p-3 text-sm text-slate-700">{notice}</p>}
       <LoginForm />
       <p className="mt-4 text-sm">
-        <Link href="/reset-password" className="text-blue-700 hover:underline">
+        <Link href="/reset-password" className="text-brand hover:underline">
           Forgot your password?
         </Link>
       </p>
