@@ -1,16 +1,18 @@
-/** SDC wordmark and site chrome shared by the signed-in shell and the sign-in pages. */
+import Image from "next/image";
+
+/** SDC logo, tagline and footer shared by the signed-in shell and the sign-in pages. */
 export const SDC_TAGLINE = "Professionals Protecting Professionals";
 
-export function Wordmark({ size = "md" }: { size?: "md" | "lg" }) {
+/** The approved SDC logo (605 x 278, transparent). Always shown on white, as on the proposals and website. */
+export function Logo({ height = 56, priority = false }: { height?: number; priority?: boolean }) {
   return (
-    <span className="flex flex-col leading-none">
-      <span className={`font-display font-bold uppercase tracking-wide text-white ${size === "lg" ? "text-3xl" : "text-xl"}`}>
-        Security Dynamics Corp
-      </span>
-      <span className={`mt-1 font-bold uppercase tracking-[0.12em] text-accent ${size === "lg" ? "text-xs" : "text-[0.625rem]"}`}>
-        {SDC_TAGLINE}
-      </span>
-    </span>
+    <Image
+      src="/sdc-logo.png"
+      alt="Security Dynamics Corp"
+      width={Math.round((height * 605) / 278)}
+      height={height}
+      priority={priority}
+    />
   );
 }
 
